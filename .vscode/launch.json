@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:VaporTodo}",
+            "name": "Debug VaporTodo",
+            "target": "VaporTodo",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug VaporTodo"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:VaporTodo}",
+            "name": "Release VaporTodo",
+            "target": "VaporTodo",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release VaporTodo"
+        }
+    ]
+}
