@@ -1,22 +1,21 @@
-# Docker Compose file for Vapor
+# Docker Compose for VaporTodo
 #
-# Install Docker on your system to run and test
-# your Vapor app in a production-like environment.
+#   Start all services:  docker compose up
+#   App only (no build): docker compose up app
+#   Run migrations:      docker compose run migrate
+#   Stop + wipe volumes: docker compose down -v
 #
-# Note: This file is intended for testing and does not
-# implement best practices for a production deployment.
-#
-# Learn more: https://docs.docker.com/compose/reference/
-#
-#   Build images: docker compose build
-#      Start app: docker compose up app
-# Start database: docker compose up db
-# Run migrations: docker compose run migrate
-#       Stop all: docker compose down (add -v to wipe db)
-#
+# Services:
+#   db      - PostgreSQL 16
+#   redis   - Redis 7  (Vapor Queues)
+#   kafka   - Kafka 3 KRaft, no Zookeeper
+#               Docker-internal:  kafka:9092
+#               Host machine:     localhost:9094
 
 volumes:
   db_data:
+  redis_data:
+  kafka_data:
 
 x-shared_environment: &shared_environment
   LOG_LEVEL: ${LOG_LEVEL:-debug}
@@ -24,6 +23,9 @@ x-shared_environment: &shared_environment
   DATABASE_NAME: todo
   DATABASE_USERNAME: todo
   DATABASE_PASSWORD: todo
+  REDIS_URL: redis://redis:6379
+  KAFKA_BOOTSTRAP_BROKER: kafka:9092
+  KAFKA_TOPIC: todo-events
 
 services:
   app:
@@ -33,10 +35,16 @@ services:
     environment:
       <<: *shared_environment
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
     ports:
       - '9000:9000'
     command: ["serve", "--env", "production", "--hostname", "0.0.0.0", "--port", "9000"]
+
   migrate:
     image: vaportodo:latest
     build:
@@ -44,10 +52,12 @@ services:
     environment:
       <<: *shared_environment
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     command: ["migrate", "--yes"]
     deploy:
       replicas: 0
+
   revert:
     image: vaportodo:latest
     build:
@@ -55,10 +65,12 @@ services:
     environment:
       <<: *shared_environment
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     command: ["migrate", "--revert", "--yes"]
     deploy:
       replicas: 0
+
   db:
     image: postgres:16-alpine
     volumes:
@@ -69,3 +81,48 @@ services:
       POSTGRES_DB: todo
     ports:
       - '5432:5432'
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U todo -d todo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: bitnami/kafka:3.7
+    volumes:
+      - kafka_data:/bitnami/kafka
+    environment:
+      KAFKA_CFG_NODE_ID: 0
+      KAFKA_CFG_PROCESS_ROLES: controller,broker
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 0@kafka:9093
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports:
+      - '9094:9094'
+    healthcheck:
+      test:
+        - CMD
+        - kafka-topics.sh
+        - --bootstrap-server
+        - localhost:9092
+        - --list
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
